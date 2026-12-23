@@ -1,7 +1,8 @@
 <div align="center">
   <img src="build/icon.png" alt="LumiFetch 拾光" width="88" height="88" />
   <h1>LumiFetch 拾光</h1>
-  <p><strong>Apple / Linear 风格的 Windows 本地多平台视频素材下载、分镜拆解与高品质音乐素材工作台</strong></p>
+  <p><strong>免费开源 Windows 多平台视频下载器（B站 / 抖音 / 小红书 / YouTube）· 本地 FFmpeg 分镜拆解 · 高品质音乐无损检测与剪辑工作台</strong></p>
+  <p><em>Apple / Linear-inspired, privacy-first local video downloader, FFmpeg storyboard studio &amp; lossless music asset manager for Windows</em></p>
   <p>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square" alt="Windows x64" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron 35" />
