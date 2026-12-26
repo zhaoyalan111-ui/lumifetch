@@ -306,25 +306,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[12.5px] font-medium">可选本地代理（访问海外平台时使用）</div>
+              <div className="text-[12.5px] font-medium">可选本地代理（留空自动跟随系统代理）</div>
               <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={proxyInput}
                   onChange={(e) => setProxyInput(e.target.value)}
-                  placeholder="留空直连，例如 http://127.0.0.1:7890"
+                  placeholder={
+                    engineHealth?.detectedSystemProxy
+                      ? `自动使用系统代理：${engineHealth.detectedSystemProxy}`
+                      : '留空自动跟随系统代理，例如 http://127.0.0.1:7890'
+                  }
                   className="flex-1 lumi-input rounded-lg px-3 py-1.5 text-[12.5px] font-mono-code select-text"
                 />
                 <button
                   onClick={async () => {
                     await onUpdateSettings({ proxyUrl: proxyInput.trim() });
-                    onToast('success', proxyInput.trim() ? '代理设置已保存' : '已切换为直连模式');
+                    onToast(
+                      'success',
+                      proxyInput.trim()
+                        ? '手动代理设置已保存'
+                        : engineHealth?.detectedSystemProxy
+                          ? `已切换为自动跟随系统代理（${engineHealth.detectedSystemProxy}）`
+                          : '已切换为自动跟随系统代理',
+                    );
                   }}
                   className="lumi-btn-secondary px-3 py-1.5 rounded-lg text-[12px] cursor-pointer"
                 >
                   保存
                 </button>
               </div>
+              {engineHealth?.detectedSystemProxy && !settings.proxyUrl && (
+                <div className="text-[11px] font-mono-code" style={{ color: 'var(--success)' }}>
+                  已自动检测到 Windows 系统代理：{engineHealth.detectedSystemProxy}
+                </div>
+              )}
             </div>
           </div>
 

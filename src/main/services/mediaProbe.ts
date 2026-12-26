@@ -9,6 +9,7 @@ import {
   resolveBinary,
 } from '../utils/paths';
 import { execBinary } from '../utils/process';
+import { getSystemProxyUrl, smartFetch } from '../utils/proxy';
 import { logger } from './logger';
 
 function parseFps(rate?: string): number {
@@ -70,6 +71,8 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
   const height = videoStream?.height || 0;
   const statSize = fs.existsSync(filePath) ? fs.statSync(filePath).size : 0;
 
+  const isGif = videoStream?.codecName === 'gif' || path.extname(filePath).toLowerCase() === '.gif';
+
   return {
     filePath,
     fileName: path.basename(filePath),
@@ -80,9 +83,9 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
     bitrate: Number(parsed.format?.bit_rate || 0),
     width,
     height,
-    resolutionLabel: width || height ? resolutionToTier(height, width) : '音频',
+    resolutionLabel: isGif ? 'GIF' : width || height ? resolutionToTier(height, width) : '音频',
     fps: videoStream?.fps || 0,
-    vcodec: videoStream?.codecName || '',
+    vcodec: videoStream?.codecName || (isGif ? 'gif' : ''),
     acodec: audioStream?.codecName || '',
     streams,
     tags: parsed.format?.tags || {},
@@ -170,6 +173,7 @@ export async function getEngineHealth(): Promise<EngineHealth> {
     ffprobe,
     defaultDownloadDir: getDefaultDownloadDir(),
     userDataDir: getUserDataDir(),
+    detectedSystemProxy: getSystemProxyUrl(),
   };
 }
 
@@ -183,7 +187,7 @@ export async function checkYtDlpLatestVersion(proxyUrl?: string): Promise<{
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
+    const res = await smartFetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
       signal: controller.signal,
       headers: {
         'User-Agent': 'LumiFetch-Desktop/1.0',
@@ -214,7 +218,7 @@ export async function updateYtDlpOfficial(): Promise<{ version: string; path: st
   const tmpPath = `${targetPath}.updating`;
 
   logger.info('engine', `Updating yt-dlp from official release: ${url}`);
-  const res = await fetch(url, {
+  const res = await smartFetch(url, {
     redirect: 'follow',
     headers: { 'User-Agent': 'LumiFetch-Desktop/1.0' },
   });

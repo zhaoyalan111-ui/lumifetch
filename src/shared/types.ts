@@ -12,7 +12,7 @@ export type PlatformId =
   | 'direct'
   | 'other';
 
-export type QualityMode = 'original' | 'compatible';
+export type QualityMode = 'original' | 'compatible' | 'gif';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
@@ -69,6 +69,7 @@ export interface ParsedMediaInfo {
   defaultFormatId: string;
   subtitles: SubtitleTrack[];
   engineUsed: 'bilibili' | 'douyin' | 'direct' | 'yt-dlp';
+  isGifSource?: boolean;
   directVideoUrl?: string;
   headers?: Record<string, string>;
   requiresAuthHint?: string;
@@ -205,6 +206,7 @@ export interface EngineHealth {
   ffprobe: ComponentStatus;
   defaultDownloadDir: string;
   userDataDir: string;
+  detectedSystemProxy?: string;
 }
 
 export interface PlatformAuthState {

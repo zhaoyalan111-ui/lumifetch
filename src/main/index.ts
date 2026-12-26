@@ -57,6 +57,7 @@ import {
 import type { AudioFormatTarget, MusicAsset, ParsedMusicInfo } from '@shared/music';
 import { ensureUniqueFilePath, getThumbCacheDir, resolveBinary, sanitizeFilename } from './utils/paths';
 import { execBinary } from './utils/process';
+import { resolveEffectiveProxyUrl } from './utils/proxy';
 import { LocalMediaServer } from './services/mediaServer';
 import { logger } from './services/logger';
 
@@ -215,10 +216,15 @@ function createMainWindow() {
   });
 
   mainWindow.on('close', (e) => {
-    const currentSettings = db.getSettings();
-    if (!isQuitting && currentSettings.closeToTray) {
-      e.preventDefault();
-      mainWindow?.hide();
+    if (isQuitting) return;
+    try {
+      const currentSettings = db?.getSettings();
+      if (currentSettings?.closeToTray) {
+        e.preventDefault();
+        mainWindow?.hide();
+      }
+    } catch {
+      // Allow close if database is already closed
     }
   });
 
@@ -403,7 +409,7 @@ function registerIpcHandlers() {
     const guessPlatform = extracted.urls[0]?.platform || detectPlatformFromUrl(rawInput);
     const cookieFile = authManager.getCookieFileIfPresent(guessPlatform);
     return resolveMediaUrl(rawInput, {
-      proxyUrl: settings.proxyUrl,
+      proxyUrl: resolveEffectiveProxyUrl(settings.proxyUrl),
       cookieFile,
     });
   });
@@ -448,7 +454,7 @@ function registerIpcHandlers() {
       title: '导入本地视频素材',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: '视频文件', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts'] },
+        { name: '视频与动图', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts', 'gif'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
@@ -462,7 +468,7 @@ function registerIpcHandlers() {
     const imported: MediaAsset[] = [];
     for (const fp of filePaths) {
       if (!fp || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) continue;
-      if (!/\.(mp4|mov|mkv|webm|avi|m4v|flv|ts)$/i.test(fp)) continue;
+      if (!/\.(mp4|mov|mkv|webm|avi|m4v|flv|ts|gif)$/i.test(fp)) continue;
       const norm = path.resolve(fp).toLowerCase();
       if (existingPaths.has(norm)) continue;
       existingPaths.add(norm);
@@ -632,7 +638,7 @@ function registerIpcHandlers() {
   // Settings
   ipcMain.handle('music:parse', (_e, rawInput: string) => {
     const settings = db.getSettings();
-    return resolveMusicUrl(rawInput, settings.proxyUrl);
+    return resolveMusicUrl(rawInput, resolveEffectiveProxyUrl(settings.proxyUrl));
   });
 
   ipcMain.handle(
@@ -643,7 +649,7 @@ function registerIpcHandlers() {
         parsed: params.parsed,
         targetFormat: params.targetFormat,
         outputDir: settings.downloadDir,
-        proxyUrl: settings.proxyUrl,
+        proxyUrl: resolveEffectiveProxyUrl(settings.proxyUrl),
       });
       const created = db.createMusicAsset(built);
       mainWindow?.webContents.send('music:created', created);
@@ -814,7 +820,7 @@ function registerIpcHandlers() {
   ipcMain.handle('engine:health', () => getEngineHealth());
   ipcMain.handle('engine:checkUpdate', () => {
     const settings = db.getSettings();
-    return checkYtDlpLatestVersion(settings.proxyUrl);
+    return checkYtDlpLatestVersion(resolveEffectiveProxyUrl(settings.proxyUrl));
   });
   ipcMain.handle('engine:updateYtDlp', () => updateYtDlpOfficial());
   ipcMain.handle('engine:getDiagnosticLog', async () => {
@@ -888,6 +894,10 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    isQuitting = true;
+  });
+
+  app.on('will-quit', () => {
     isQuitting = true;
     mediaServer.stop();
     try {

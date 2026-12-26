@@ -97,6 +97,7 @@ export const NewDownloadView: React.FC<NewDownloadViewProps> = ({
       setParsed(info);
       setFormatId(info.defaultFormatId || info.formats[0]?.id || 'best');
       setCustomFilename(info.title);
+      setQualityMode(info.isGifSource ? 'gif' : settings.defaultQualityMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -252,6 +253,17 @@ export const NewDownloadView: React.FC<NewDownloadViewProps> = ({
               >
                 剪辑兼容 (H.264+AAC)
               </button>
+              <button
+                onClick={() => setQualityMode('gif')}
+                className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
+                style={{
+                  backgroundColor: qualityMode === 'gif' ? 'var(--accent-soft)' : 'transparent',
+                  color: qualityMode === 'gif' ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                title="保存为高质量 .gif 动图（X/Twitter 动图默认开启）"
+              >
+                保存为 GIF
+              </button>
             </div>
 
             <label className="inline-flex items-center gap-1.5 text-[12px] cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
@@ -353,6 +365,14 @@ export const NewDownloadView: React.FC<NewDownloadViewProps> = ({
                   <div className="flex-1 min-w-0 space-y-2.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <PlatformBadge platform={parsed.platform} />
+                      {parsed.isGifSource && (
+                        <span
+                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          GIF 动图
+                        </span>
+                      )}
                       <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                         作者：{parsed.author}
                       </span>
@@ -467,7 +487,7 @@ export const NewDownloadView: React.FC<NewDownloadViewProps> = ({
                     className="lumi-btn-primary px-5 py-2 rounded-xl text-[13px] flex items-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>加入下载队列</span>
+                    <span>{qualityMode === 'gif' ? '加入 GIF 下载队列' : '加入下载队列'}</span>
                   </button>
                 </div>
               </div>

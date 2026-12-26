@@ -139,7 +139,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       onAssetsImported(imported);
       onToast('success', `已拖入导入 ${imported.length} 个本地视频`);
     } else {
-      onToast('info', '未识别到可导入的视频文件（支持 MP4/MOV/MKV/WebM）');
+      onToast('info', '未识别到可导入的视频或动图文件（支持 MP4/MOV/MKV/WebM/GIF）');
     }
   };
 
@@ -188,7 +188,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         >
           <Upload className="w-8 h-8" style={{ color: 'var(--accent)' }} />
           <div className="text-[15px] font-semibold text-white">松开即可导入本地视频到素材库</div>
-          <div className="text-[12px] text-zinc-400">支持 MP4 / MOV / MKV / WebM，自动生成缩略图与参数索引</div>
+          <div className="text-[12px] text-zinc-400">支持 MP4 / MOV / MKV / WebM / GIF，自动生成缩略图与参数索引</div>
         </div>
       )}
 
@@ -283,6 +283,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             className="lumi-input rounded-lg px-2.5 py-1.5 text-[12px] cursor-pointer"
           >
             <option value="all">全部画质</option>
+            <option value="GIF">GIF 动图</option>
             <option value="8K">8K</option>
             <option value="4K">4K</option>
             <option value="2K">2K</option>

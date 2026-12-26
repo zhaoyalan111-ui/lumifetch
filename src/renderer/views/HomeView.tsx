@@ -154,6 +154,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const info = await window.lumifetch.parseMediaUrl(target);
       setParsed(info);
       setSelectedFormatId(info.defaultFormatId || info.formats[0]?.id || 'best');
+      setQualityMode(info.isGifSource ? 'gif' : settings.defaultQualityMode);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -230,7 +231,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 拾取光影，本地留存
               </h1>
               <p className="text-[13.5px]" style={{ color: 'var(--text-secondary)' }}>
-                粘贴 B 站、抖音、小红书、YouTube、MP4 直链或手机 App 分享文案，自动提取链接并解析最高画质。
+                粘贴 B 站、抖音、小红书、YouTube、X/Twitter 视频与 GIF 动图、MP4/GIF 直链或分享文案，自动识别并保存。
               </p>
             </div>
 
@@ -357,6 +358,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <PlatformBadge platform={parsed.platform} />
+                      {parsed.isGifSource && (
+                        <span
+                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          GIF 动图 · 默认存为 .gif
+                        </span>
+                      )}
                       <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                         {parsed.author || '未知创作者'}
                       </span>
@@ -491,6 +500,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       剪辑兼容 (H.264+AAC)
                     </button>
+                    <button
+                      onClick={() => setQualityMode('gif')}
+                      className="px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          qualityMode === 'gif' ? 'var(--accent-soft)' : 'transparent',
+                        color:
+                          qualityMode === 'gif' ? 'var(--accent)' : 'var(--text-tertiary)',
+                      }}
+                      title="直接保存为高质量 .gif 动图（适用于 X/Twitter 动图及短视频片段）"
+                    >
+                      保存为 GIF
+                    </button>
                   </div>
 
                   <label className="inline-flex items-center gap-1.5 text-[12px] cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
@@ -536,7 +558,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="lumi-btn-primary px-5 py-2 rounded-xl text-[13px] flex items-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>立即下载 MP4</span>
+                    <span>{qualityMode === 'gif' ? '立即下载 GIF' : '立即下载 MP4'}</span>
                   </button>
                 </div>
               </div>

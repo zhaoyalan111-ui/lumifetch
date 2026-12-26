@@ -122,7 +122,7 @@ export const PLATFORMS: Record<PlatformId, PlatformMeta> = {
   },
   direct: {
     id: 'direct',
-    name: 'MP4 直链',
+    name: '直链 (MP4/GIF)',
     shortName: '直链',
     color: '#F2A227',
     priority: 'secondary',
@@ -170,7 +170,7 @@ export function detectPlatformFromUrl(rawUrl: string): PlatformId {
   if (/(kuaishou\.com|v\.kuaishou\.com|chenzhongtech\.com)/i.test(lower)) {
     return 'kuaishou';
   }
-  if (/\.(mp4|mov|webm|mkv|m4v|m3u8)(\?.*)?$/i.test(lower)) {
+  if (/\.(mp4|mov|webm|mkv|m4v|m3u8|gif)(\?.*)?$/i.test(lower)) {
     return 'direct';
   }
   return 'other';

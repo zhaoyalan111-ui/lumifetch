@@ -200,9 +200,16 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                             {task.author && <span>{task.author}</span>}
                             <span
                               className="px-1.5 py-0.5 rounded text-[10.5px]"
-                              style={{ backgroundColor: 'var(--bg-well)', color: 'var(--text-tertiary)' }}
+                              style={{
+                                backgroundColor: task.qualityMode === 'gif' ? 'var(--accent-soft)' : 'var(--bg-well)',
+                                color: task.qualityMode === 'gif' ? 'var(--accent)' : 'var(--text-tertiary)',
+                              }}
                             >
-                              {task.qualityMode === 'compatible' ? '剪辑兼容 H.264' : '原始质量'}
+                              {task.qualityMode === 'gif'
+                                ? 'GIF 动图'
+                                : task.qualityMode === 'compatible'
+                                  ? '剪辑兼容 H.264'
+                                  : '原始质量'}
                             </span>
                           </div>
                         </div>

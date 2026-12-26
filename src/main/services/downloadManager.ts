@@ -16,6 +16,7 @@ import {
   sanitizeFilename,
 } from '../utils/paths';
 import { execBinary, killProcessTree } from '../utils/process';
+import { resolveEffectiveProxyUrl, smartFetch } from '../utils/proxy';
 import { resolveMediaUrl, translateEngineError } from '../engines/mediaResolver';
 import type { AppDatabase } from './database';
 import type { LocalAuthManager } from './authManager';
@@ -270,15 +271,17 @@ export class DownloadManager {
     this.active.set(id, execState);
 
     try {
+      const effectiveProxy = resolveEffectiveProxyUrl(settings.proxyUrl);
       let parsed = this.parsedCache.get(id);
       if (!parsed) {
         this.patchTask(id, { status: 'parsing', phaseText: '正在解析视频信息…' });
         const cookieFile = this.auth.getCookieFileIfPresent(task.platform);
         parsed = await resolveMediaUrl(task.url, {
-          proxyUrl: settings.proxyUrl,
+          proxyUrl: effectiveProxy,
           cookieFile,
         });
         this.parsedCache.set(id, parsed);
+        const autoGifMode = parsed.isGifSource && task.qualityMode === 'original' ? 'gif' : task.qualityMode;
         this.patchTask(id, {
           canonicalUrl: parsed.canonicalUrl,
           platform: parsed.platform,
@@ -286,6 +289,7 @@ export class DownloadManager {
           title: task.title && task.title !== '解析中…' && task.title !== '待解析视频' ? task.title : parsed.title,
           author: parsed.author,
           thumbnailUrl: parsed.thumbnailUrl || task.thumbnailUrl,
+          qualityMode: autoGifMode,
           qualityLabel:
             task.qualityLabel && task.qualityLabel !== '最高画质'
               ? task.qualityLabel
@@ -320,13 +324,14 @@ export class DownloadManager {
         const directUrl =
           (selectedFormat?.formatSelector?.startsWith('http') ? selectedFormat.formatSelector : parsed.directVideoUrl) ||
           parsed.url;
-        const targetPath = ensureUniqueFilePath(outDir, cleanStem, '.mp4');
+        const isDirectGif = Boolean(parsed.isGifSource && /\.gif(\?.*)?$/i.test(directUrl));
+        const targetPath = ensureUniqueFilePath(outDir, cleanStem, isDirectGif ? '.gif' : '.mp4');
         const partPath = `${targetPath}.part`;
         execState.partFile = partPath;
 
         this.patchTask(id, {
           status: 'downloading',
-          phaseText: '正在下载视频流…',
+          phaseText: isDirectGif ? '正在下载 GIF 动图…' : '正在下载视频流…',
           qualityLabel: selectedFormat?.label || freshTask.qualityLabel,
         });
 
@@ -336,7 +341,7 @@ export class DownloadManager {
         fs.renameSync(partPath, targetPath);
         finalVideoPath = targetPath;
 
-        if (freshTask.downloadCover && parsed.thumbnailUrl) {
+        if (!isDirectGif && freshTask.downloadCover && parsed.thumbnailUrl) {
           coverPath = await this.downloadCoverImage(parsed.thumbnailUrl, targetPath, parsed.headers || {});
         }
       } else {
@@ -348,7 +353,7 @@ export class DownloadManager {
           selectedFormat?.compatibleSelector || 'bestvideo[vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best',
           outDir,
           cleanStem,
-          settings.proxyUrl,
+          effectiveProxy,
           execState,
         );
         if (execState.intent !== 'running') return;
@@ -358,12 +363,36 @@ export class DownloadManager {
       }
 
       if (!finalVideoPath || !fs.existsSync(finalVideoPath)) {
-        throw new Error('下载完成但未找到输出视频文件。');
+        throw new Error('下载完成但未找到输出文件。');
       }
 
-      // Edit-compatible check: ensure H.264 + AAC MP4 when user selected 'compatible' mode
+      // Convert video stream (e.g., Twitter tweet_video MP4 or user-selected clip) to crisp animated GIF
       let probe = await probeMediaFile(finalVideoPath).catch(() => null);
-      if (freshTask.qualityMode === 'compatible' && probe) {
+      if (freshTask.qualityMode === 'gif' && path.extname(finalVideoPath).toLowerCase() !== '.gif') {
+        this.patchTask(id, {
+          status: 'transcoding',
+          phaseText: '正在生成高清 GIF 动图…',
+          progress: 92,
+          speedBps: 0,
+          etaSeconds: null,
+        });
+        const gifPath = await this.transcodeToGif(
+          finalVideoPath,
+          probe?.duration || parsed.duration || 0,
+          abortController.signal,
+          (pct) => {
+            this.patchTask(id, { progress: Math.min(99, 92 + Math.round(pct * 0.07)) });
+          },
+        );
+        if (execState.intent !== 'running') return;
+        try {
+          fs.rmSync(finalVideoPath, { force: true });
+        } catch {
+          // ignore
+        }
+        finalVideoPath = gifPath;
+        probe = await probeMediaFile(finalVideoPath).catch(() => probe);
+      } else if (freshTask.qualityMode === 'compatible' && probe) {
         const vOk = /^(h264|avc1)$/i.test(probe.vcodec);
         const aOk = !probe.acodec || /^(aac|mp4a)$/i.test(probe.acodec);
         const extOk = path.extname(finalVideoPath).toLowerCase() === '.mp4';
@@ -411,6 +440,10 @@ export class DownloadManager {
       }
 
       const stat = fs.statSync(finalVideoPath);
+      const isGifAsset = path.extname(finalVideoPath).toLowerCase() === '.gif';
+      const defaultTags = [PLATFORMS[parsed.platform].shortName];
+      if (isGifAsset && !defaultTags.includes('GIF')) defaultTags.push('GIF');
+
       const asset = this.db.createAsset({
         id: assetId,
         title: freshTask.title || parsed.title,
@@ -425,18 +458,19 @@ export class DownloadManager {
         duration: probe?.duration || parsed.duration || 0,
         width: probe?.width || selectedFormat?.width || 0,
         height: probe?.height || selectedFormat?.height || 0,
-        resolutionLabel:
-          probe?.resolutionLabel ||
-          (selectedFormat?.height ? resolutionToTier(selectedFormat.height, selectedFormat.width) : freshTask.qualityLabel),
+        resolutionLabel: isGifAsset
+          ? 'GIF'
+          : probe?.resolutionLabel ||
+            (selectedFormat?.height ? resolutionToTier(selectedFormat.height, selectedFormat.width) : freshTask.qualityLabel),
         fps: probe?.fps || selectedFormat?.fps || 0,
-        vcodec: probe?.vcodec || selectedFormat?.vcodec || '',
-        acodec: probe?.acodec || selectedFormat?.acodec || '',
+        vcodec: isGifAsset ? 'gif' : probe?.vcodec || selectedFormat?.vcodec || '',
+        acodec: isGifAsset ? '' : probe?.acodec || selectedFormat?.acodec || '',
         bitrate: probe?.bitrate || 0,
         fileSize: stat.size,
         qualityMode: freshTask.qualityMode,
         isFavorite: false,
         categoryId: null,
-        tags: [PLATFORMS[parsed.platform].shortName],
+        tags: defaultTags,
         notes: '',
         imported: false,
         createdAt: Date.now(),
@@ -515,7 +549,7 @@ export class DownloadManager {
       reqHeaders.Range = `bytes=${existingSize}-`;
     }
 
-    const res = await fetch(url, {
+    const res = await smartFetch(url, {
       redirect: 'follow',
       signal,
       headers: reqHeaders,
@@ -586,7 +620,7 @@ export class DownloadManager {
     headers: Record<string, string>,
   ): Promise<string> {
     try {
-      const res = await fetch(thumbUrl, { headers, redirect: 'follow' });
+      const res = await smartFetch(thumbUrl, { headers, redirect: 'follow' });
       if (!res.ok) return '';
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length < 500) return '';
@@ -656,7 +690,7 @@ export class DownloadManager {
       args.push('--write-subs', '--sub-langs', 'zh.*,en.*,ai-zh', '--convert-subs', 'srt');
     }
 
-    args.push(parsed.url);
+    args.push(parsed.platform === 'x' && parsed.canonicalUrl ? parsed.canonicalUrl : parsed.url);
 
     this.patchTask(taskId, {
       status: 'downloading',
@@ -807,5 +841,49 @@ export class DownloadManager {
     }
     fs.rmSync(outPath, { force: true });
     return inputPath;
+  }
+
+  private async transcodeToGif(
+    inputPath: string,
+    durationSec: number,
+    signal: AbortSignal,
+    onProgress: (pct: number) => void,
+  ): Promise<string> {
+    const ffmpeg = resolveBinary('ffmpeg');
+    if (!ffmpeg.available) {
+      throw new Error('缺少 FFmpeg 组件，无法将视频转为 GIF 动图。');
+    }
+
+    const dir = path.dirname(inputPath);
+    const base = path.basename(inputPath, path.extname(inputPath));
+    const outPath = ensureUniqueFilePath(dir, base, '.gif');
+
+    // High-quality 2-pass palettegen/paletteuse filter; cap longest edge to keep vertical & longer GIFs crisp yet compact
+    const isLong = durationSec > 10;
+    const fps = isLong ? 12 : 15;
+    const maxEdge = isLong ? 540 : 640;
+    const vf = `fps=${fps},scale=${maxEdge}:${maxEdge}:force_original_aspect_ratio=decrease:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle`;
+
+    const args = ['-y', '-i', inputPath, '-vf', vf, '-loop', '0', '-progress', 'pipe:1', outPath];
+
+    const res = await execBinary(ffmpeg.path, args, {
+      signal,
+      timeoutMs: 5 * 60 * 1000,
+      onStdoutLine: (line) => {
+        if (line.startsWith('out_time_us=') && durationSec > 0) {
+          const us = Number(line.split('=')[1]);
+          if (Number.isFinite(us)) {
+            onProgress(Math.min(100, Math.round((us / 1_000_000 / durationSec) * 100)));
+          }
+        }
+      },
+    });
+
+    if (res.code !== 0 || !fs.existsSync(outPath)) {
+      fs.rmSync(outPath, { force: true });
+      throw new Error(`GIF 动图生成失败：${res.stderr.slice(-220) || 'FFmpeg 转换异常'}`);
+    }
+
+    return outPath;
   }
 }

@@ -1,5 +1,6 @@
 import { detectPlatformFromUrl, PLATFORMS } from '@shared/platforms';
 import type { ExtractLinksResult, PlatformId } from '@shared/types';
+import { smartFetch } from '../utils/proxy';
 
 const URL_REGEX = /https?:\/\/[^\s<>"'\]】）），。；;！？!]+/gi;
 const BARE_BV_REGEX = /\b(BV1[0-9A-Za-z]{9})\b/g;
@@ -76,7 +77,7 @@ export async function resolveShortUrl(rawUrl: string): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const res = await fetch(rawUrl, {
+      const res = await smartFetch(rawUrl, {
         method: 'GET',
         redirect: 'follow',
         signal: controller.signal,
@@ -151,6 +152,17 @@ export function extractCanonicalAndId(
       if (noteId) {
         // Preserve xsec_token when present because XHS requires it for access
         return { canonicalUrl: resolvedUrl, videoId: noteId };
+      }
+    }
+
+    if (platform === 'x') {
+      // Strip /video/1, /photo/1 and tracking params so yt-dlp parses animated_gif tweets cleanly
+      const statusMatch = u.pathname.match(/^\/([^/]+)\/status\/(\d{6,25})/i);
+      if (statusMatch) {
+        return {
+          canonicalUrl: `https://x.com/${statusMatch[1]}/status/${statusMatch[2]}`,
+          videoId: statusMatch[2],
+        };
       }
     }
 

@@ -8,6 +8,7 @@ import type {
 } from '@shared/types';
 import { resolveBinary } from '../utils/paths';
 import { execBinary } from '../utils/process';
+import { resolveEffectiveProxyUrl, smartFetch } from '../utils/proxy';
 import { logger } from '../services/logger';
 import { extractCanonicalAndId, extractLinksFromText, resolveShortUrl } from './urlParser';
 
@@ -85,7 +86,10 @@ function buildPlatformHeaders(platform: PlatformId): Record<string, string> {
 
 interface RawYtDlpFormat {
   format_id?: string;
+  url?: string | null;
   ext?: string;
+  video_ext?: string | null;
+  audio_ext?: string | null;
   width?: number | null;
   height?: number | null;
   fps?: number | null;
@@ -100,7 +104,12 @@ interface RawYtDlpFormat {
   protocol?: string | null;
 }
 
-function buildFormatsFromYtDlp(rawFormats: RawYtDlpFormat[], duration: number): VideoFormatOption[] {
+function buildFormatsFromYtDlp(
+  rawFormats: RawYtDlpFormat[],
+  duration: number,
+  fallbackDims?: { width: number; height: number },
+  isGifSource = false,
+): VideoFormatOption[] {
   // Find best audio size estimate for DASH pairs
   const audioStreams = rawFormats.filter(
     (f) => (!f.vcodec || f.vcodec === 'none') && f.acodec && f.acodec !== 'none',
@@ -196,22 +205,48 @@ function buildFormatsFromYtDlp(rawFormats: RawYtDlpFormat[], duration: number): 
   });
 
   if (options.length === 0) {
-    options.push({
-      id: 'best',
-      label: '最高可用画质',
-      tier: '原画',
-      height: 0,
-      width: 0,
-      fps: null,
-      vcodec: '自动',
-      acodec: 'AAC',
-      ext: 'mp4',
-      filesizeApprox: null,
-      formatSelector: 'bestvideo+bestaudio/best',
-      compatibleSelector: 'bestvideo[vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-      isH264: false,
-      bitrateKbps: null,
-    });
+    const gifOrSingle = rawFormats.find(
+      (f) => f.format_id && (f.url?.includes('/tweet_video/') || (f.ext && /^(mp4|webm|gif)$/i.test(f.ext) && f.video_ext !== 'none')),
+    );
+    const fw = gifOrSingle?.width || fallbackDims?.width || 0;
+    const fh = gifOrSingle?.height || fallbackDims?.height || 0;
+    if (isGifSource || gifOrSingle?.url?.includes('/tweet_video/')) {
+      const sel = gifOrSingle?.format_id || 'best';
+      options.push({
+        id: sel,
+        label: fw && fh ? `原画 GIF (${fw}×${fh})` : '原画 GIF 动图',
+        tier: 'GIF',
+        height: fh,
+        width: fw,
+        fps: gifOrSingle?.fps ? Math.round(gifOrSingle.fps) : null,
+        vcodec: 'GIF / MP4',
+        acodec: '无音频',
+        ext: 'gif',
+        filesizeApprox: gifOrSingle?.filesize || gifOrSingle?.filesize_approx || null,
+        formatSelector: sel,
+        compatibleSelector: sel,
+        isH264: true,
+        bitrateKbps: gifOrSingle?.tbr ? Math.round(gifOrSingle.tbr) : null,
+        note: '检测到动图源，默认保存为 .gif',
+      });
+    } else {
+      options.push({
+        id: gifOrSingle?.format_id || 'best',
+        label: fw && fh ? resolutionToTier(fh, fw) : '最高可用画质',
+        tier: fw && fh ? resolutionToTier(fh, fw) : '原画',
+        height: fh,
+        width: fw,
+        fps: null,
+        vcodec: '自动',
+        acodec: 'AAC',
+        ext: 'mp4',
+        filesizeApprox: gifOrSingle?.filesize || gifOrSingle?.filesize_approx || null,
+        formatSelector: gifOrSingle?.format_id || 'bestvideo+bestaudio/best',
+        compatibleSelector: gifOrSingle?.format_id || 'bestvideo[vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+        isH264: false,
+        bitrateKbps: null,
+      });
+    }
   }
 
   return options;
@@ -221,26 +256,29 @@ async function resolveDirectMedia(
   originalInput: string,
   resolvedUrl: string,
   canonicalUrl: string,
+  options: ResolveOptions = {},
 ): Promise<ParsedMediaInfo> {
   const ffprobe = resolveBinary('ffprobe');
-  let title = decodeURIComponent(path.basename(new URL(resolvedUrl).pathname) || '直链视频').replace(
+  const isDirectGif = /\.gif(\?.*)?$/i.test(resolvedUrl);
+  const effectiveProxy = resolveEffectiveProxyUrl(options.proxyUrl);
+  let title = decodeURIComponent(path.basename(new URL(resolvedUrl).pathname) || (isDirectGif ? '直链 GIF 动图' : '直链视频')).replace(
     /\.[^.]+$/,
     '',
   );
-  if (!title || title.length < 2) title = '直链视频素材';
+  if (!title || title.length < 2) title = isDirectGif ? '直链 GIF 动图' : '直链视频素材';
 
   let width = 0;
   let height = 0;
   let duration = 0;
   let fps: number | null = null;
-  let vcodec = 'H.264';
-  let acodec = 'AAC';
+  let vcodec = isDirectGif ? 'GIF' : 'H.264';
+  let acodec = isDirectGif ? '无音频' : 'AAC';
   let fileSize: number | null = null;
   let bitrateKbps: number | null = null;
 
   // Quick HEAD for content-length
   try {
-    const head = await fetch(resolvedUrl, {
+    const head = await smartFetch(resolvedUrl, {
       method: 'HEAD',
       headers: { 'User-Agent': DESKTOP_UA },
     });
@@ -252,6 +290,9 @@ async function resolveDirectMedia(
 
   if (ffprobe.available) {
     try {
+      const probeEnv = effectiveProxy
+        ? { ...process.env, http_proxy: effectiveProxy, https_proxy: effectiveProxy }
+        : undefined;
       const probe = await execBinary(
         ffprobe.path,
         [
@@ -265,7 +306,7 @@ async function resolveDirectMedia(
           DESKTOP_UA,
           resolvedUrl,
         ],
-        { timeoutMs: 20000 },
+        { timeoutMs: 20000, env: probeEnv },
       );
       if (probe.code === 0 && probe.stdout.trim()) {
         const data = JSON.parse(probe.stdout) as {
@@ -295,23 +336,27 @@ async function resolveDirectMedia(
     }
   }
 
-  const tier = width || height ? resolutionToTier(height, width) : '原画';
+  const tier = isDirectGif ? 'GIF' : width || height ? resolutionToTier(height, width) : '原画';
   const format: VideoFormatOption = {
     id: 'direct',
-    label: `${tier}${fps && fps >= 48 ? ` ${fps}fps` : ''}`,
+    label: isDirectGif
+      ? width && height
+        ? `原始 GIF (${width}×${height})`
+        : '原始 GIF 动图'
+      : `${tier}${fps && fps >= 48 ? ` ${fps}fps` : ''}`,
     tier,
     height,
     width,
     fps,
     vcodec,
     acodec,
-    ext: 'mp4',
+    ext: isDirectGif ? 'gif' : 'mp4',
     filesizeApprox: fileSize,
     formatSelector: 'direct',
     compatibleSelector: 'direct',
     isH264: vcodec === 'H.264',
     bitrateKbps,
-    note: '直链原始流',
+    note: isDirectGif ? '原始 GIF 直链（无损直存）' : '直链原始流',
   };
 
   return {
@@ -323,10 +368,12 @@ async function resolveDirectMedia(
     title,
     author: new URL(resolvedUrl).hostname,
     duration,
+    thumbnailUrl: isDirectGif ? resolvedUrl : undefined,
     formats: [format],
     defaultFormatId: 'direct',
     subtitles: [],
     engineUsed: 'direct',
+    isGifSource: isDirectGif,
     directVideoUrl: resolvedUrl,
     headers: { 'User-Agent': DESKTOP_UA },
   };
@@ -508,15 +555,17 @@ async function resolveViaYtDlp(
   for (const [k, v] of Object.entries(headers)) {
     args.push('--add-header', `${k}:${v}`);
   }
-  if (options.proxyUrl?.trim()) {
-    args.push('--proxy', options.proxyUrl.trim());
+  const effectiveProxy = resolveEffectiveProxyUrl(options.proxyUrl);
+  if (effectiveProxy) {
+    args.push('--proxy', effectiveProxy);
   }
   if (options.cookieFile) {
     args.push('--cookies', options.cookieFile);
   }
-  args.push(targetUrl);
+  const effectiveTargetUrl = platform === 'x' && canonicalUrl ? canonicalUrl : targetUrl;
+  args.push(effectiveTargetUrl);
 
-  logger.info('resolver', `yt-dlp parsing [${platform}] ${canonicalUrl}`);
+  logger.info('resolver', `yt-dlp parsing [${platform}] ${canonicalUrl}${effectiveProxy ? ` via proxy` : ''}`);
   const res = await execBinary(ytdlp.path, args, { timeoutMs: 45000 });
   if (res.code !== 0 || !res.stdout.trim()) {
     throw new Error(translateEngineError(res.stderr || res.stdout || '解析失败', platform));
@@ -531,6 +580,7 @@ async function resolveViaYtDlp(
     description?: string;
     duration?: number;
     thumbnail?: string;
+    thumbnails?: Array<{ id?: string; width?: number | null; height?: number | null; url?: string }>;
     upload_date?: string;
     webpage_url?: string;
     formats?: RawYtDlpFormat[];
@@ -539,7 +589,20 @@ async function resolveViaYtDlp(
   };
 
   const duration = Number(data.duration || 0);
-  const formats = buildFormatsFromYtDlp(data.formats || [], duration);
+  const rawFormats = data.formats || [];
+  const isGifSource =
+    rawFormats.some((f) => typeof f.url === 'string' && f.url.includes('/tweet_video/')) ||
+    (data.thumbnails || []).some((t) => typeof t.url === 'string' && t.url.includes('/tweet_video_thumb/')) ||
+    /\.gif(\?.*)?$/i.test(data.webpage_url || effectiveTargetUrl);
+
+  const bestThumb = [...(data.thumbnails || [])]
+    .filter((t) => (t.width || 0) > 0 && (t.height || 0) > 0)
+    .sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
+  const fallbackDims = bestThumb
+    ? { width: bestThumb.width || 0, height: bestThumb.height || 0 }
+    : undefined;
+
+  const formats = buildFormatsFromYtDlp(rawFormats, duration, fallbackDims, isGifSource);
 
   const subtitles: SubtitleTrack[] = [];
   for (const [lang, entries] of Object.entries(data.subtitles || {})) {
@@ -585,6 +648,7 @@ async function resolveViaYtDlp(
     defaultFormatId: formats[0].id,
     subtitles,
     engineUsed: platform === 'bilibili' ? 'bilibili' : 'yt-dlp',
+    isGifSource,
     headers,
     requiresAuthHint,
   };
@@ -680,7 +744,7 @@ export async function resolveMediaUrl(
   const { canonicalUrl, videoId } = extractCanonicalAndId(resolvedUrl, platform);
 
   if (platform === 'direct') {
-    return resolveDirectMedia(rawInput, resolvedUrl, canonicalUrl);
+    return resolveDirectMedia(rawInput, resolvedUrl, canonicalUrl, options);
   }
 
   if (platform === 'kuaishou') {

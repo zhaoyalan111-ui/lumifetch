@@ -95,6 +95,9 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
 
   if (!asset) return null;
 
+  const isGif =
+    asset.filePath.toLowerCase().endsWith('.gif') || asset.vcodec.toLowerCase() === 'gif';
+
   const savePatch = async (
     patch: Partial<Pick<MediaAsset, 'title' | 'isFavorite' | 'categoryId' | 'tags' | 'notes'>>,
   ) => {
@@ -184,21 +187,30 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Left: Video Player Stage */}
+        {/* Left: Video / GIF Player Stage */}
         <div className="flex-1 bg-black flex flex-col justify-between min-w-0">
           <div className="flex-1 flex items-center justify-center min-h-[320px] max-h-[68vh] bg-black">
             {asset.fileExists !== false ? (
-              <video
-                ref={videoRef}
-                key={asset.filePath}
-                src={toStreamUrl(asset.filePath)}
-                poster={asset.thumbPath ? toMediaUrl(asset.thumbPath) : undefined}
-                controls
-                playsInline
-                preload="metadata"
-                onError={() => onToast('error', '视频播放加载失败，请检查文件是否完整或尝试在工具箱转为剪辑兼容格式')}
-                className="w-full h-full max-h-[68vh] object-contain"
-              />
+              isGif ? (
+                <img
+                  key={asset.filePath}
+                  src={toMediaUrl(asset.filePath)}
+                  alt={asset.title}
+                  className="max-w-full max-h-[68vh] object-contain"
+                />
+              ) : (
+                <video
+                  ref={videoRef}
+                  key={asset.filePath}
+                  src={toStreamUrl(asset.filePath)}
+                  poster={asset.thumbPath ? toMediaUrl(asset.thumbPath) : undefined}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  onError={() => onToast('error', '视频播放加载失败，请检查文件是否完整或尝试在工具箱转为剪辑兼容格式')}
+                  className="w-full h-full max-h-[68vh] object-contain"
+                />
+              )
             ) : (
               <div className="text-center p-8 space-y-2 text-zinc-400">
                 <div className="text-[14px] font-medium text-zinc-200">本地文件已移动或删除</div>
@@ -208,7 +220,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
           </div>
 
           {/* Playback rate + Frame-study quick strip */}
-          {asset.fileExists !== false && (
+          {asset.fileExists !== false && !isGif && (
             <div
               className="px-4 py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
               style={{
@@ -267,19 +279,21 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                 <Scissors className="w-3.5 h-3.5" />
                 <span>发送到工具箱</span>
               </button>
-              <button
-                onClick={() => void handleExtractToMusic()}
-                disabled={extractingMusic || asset.fileExists === false}
-                className="lumi-btn-secondary px-3 py-1.5 rounded-lg text-[12px] flex items-center gap-1.5 cursor-pointer"
-                title="无损提取视频音轨并自动分析 BPM、波形后收入音乐素材库"
-              >
-                {extractingMusic ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Music className="w-3.5 h-3.5" />
-                )}
-                <span>{extractingMusic ? '提取分析中…' : '提取配乐入库'}</span>
-              </button>
+              {!isGif && (
+                <button
+                  onClick={() => void handleExtractToMusic()}
+                  disabled={extractingMusic || asset.fileExists === false}
+                  className="lumi-btn-secondary px-3 py-1.5 rounded-lg text-[12px] flex items-center gap-1.5 cursor-pointer"
+                  title="无损提取视频音轨并自动分析 BPM、波形后收入音乐素材库"
+                >
+                  {extractingMusic ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Music className="w-3.5 h-3.5" />
+                  )}
+                  <span>{extractingMusic ? '提取分析中…' : '提取配乐入库'}</span>
+                </button>
+              )}
               <button
                 onClick={() => void handleExportAi()}
                 disabled={exportingAi || asset.fileExists === false}
